@@ -17,6 +17,9 @@
 #include <linux/compiler.h>
 #include <linux/trace_seq.h>
 #include <linux/glob.h>
+#ifdef CONFIG_STM
+#include <linux/coresight-stm.h>
+#endif
 
 #ifdef CONFIG_FTRACE_SYSCALLS
 #include <asm/unistd.h>		/* For NR_SYSCALLS	     */
@@ -1411,8 +1414,11 @@ event_trigger_unlock_commit(struct trace_event_file *file,
 	enum event_trigger_type tt = ETT_NONE;
 
 	if (!__event_trigger_test_discard(file, buffer, event, entry, &tt)) {
-		if (len)
+		if (len) {
+#ifdef CONFIG_STM
 			stm_log(OST_ENTITY_FTRACE_EVENTS, entry, len);
+#endif
+		}
 
 		trace_buffer_unlock_commit(file->tr, buffer, event, irq_flags, pc);
 	}
