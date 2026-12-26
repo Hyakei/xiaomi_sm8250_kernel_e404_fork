@@ -88,6 +88,7 @@ static bool tp_stub_is_valid_access(int off, int size,
  * Verifier ops for BPF program types NOT in net/core/filter.c
  * ============================================================ */
 
+#ifndef CONFIG_BPF_EVENTS
 /* Tracepoint programs */
 const struct bpf_verifier_ops tracepoint_verifier_ops = {
 	.get_func_proto  = tp_stub_func_proto,
@@ -132,6 +133,8 @@ const struct bpf_verifier_ops kprobe_verifier_ops = {
 
 const struct bpf_prog_ops kprobe_prog_ops = {
 };
+
+#endif /* CONFIG_BPF_EVENTS */
 
 /* Uprobe programs */
 const struct bpf_verifier_ops uprobe_verifier_ops = {
