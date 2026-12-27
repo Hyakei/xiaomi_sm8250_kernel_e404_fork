@@ -193,4 +193,12 @@ void save_stack_trace(struct stack_trace *trace)
 }
 
 EXPORT_SYMBOL_GPL(save_stack_trace);
+
+#ifdef CONFIG_USER_STACKTRACE_SUPPORT
+void save_stack_trace_user(struct stack_trace *trace)
+{
+	/* 4.19 arm64 has no user-stack unwinder; report no entries. */
+	trace->nr_entries = 0;
+}
+#endif
 #endif
