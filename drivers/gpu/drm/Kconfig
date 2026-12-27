@@ -66,7 +66,6 @@ config DRM_DEBUG_SELFTEST
 config DRM_KMS_HELPER
 	tristate
 	default y if DRM
-	select HDMI
 	help
 	  CRTC helpers for KMS drivers.
 
