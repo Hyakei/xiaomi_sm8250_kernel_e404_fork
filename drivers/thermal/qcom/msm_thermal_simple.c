@@ -113,16 +113,17 @@ static void thermal_throttle_worker(struct work_struct *work)
 	   games or GPU heavy tasks while maintaining good CPU
 	   performance in CPU only tasks */
 
-	if (temp_gpu >= 71000)
+	/* Check hottest first, otherwise the higher branches are dead */
+	if (temp_gpu >= 78000)
+		temp_avg = (temp_total + temp_gpu) / NR_CPUS;
+	else if (temp_gpu >= 76000)
+		temp_avg = (temp_total + 65000) / NR_CPUS;
+	else if (temp_gpu >= 73000)
+		temp_avg = (temp_total + 55000) / NR_CPUS;
+	else if (temp_gpu >= 71000)
 		/* GPU started to get hot, using base values
 		   so throttling is not so agressive at this point. */
 		temp_avg = (temp_total + 35000) / NR_CPUS;
-	else if (temp_gpu >= 73000)
-		temp_avg = (temp_total + 55000) / NR_CPUS;
-	else if (temp_gpu >= 76000)
-		temp_avg = (temp_total + 65000) / NR_CPUS;
-	else if (temp_gpu >= 78000)
-		temp_avg = (temp_total + temp_gpu) / NR_CPUS;
 		
 	old_zone = t->curr_zone;
 	new_zone = NULL;
@@ -133,6 +134,17 @@ static void thermal_throttle_worker(struct work_struct *work)
 			break;
 		}
 	}
+
+	/*
+	 * Hysteresis on the way down: only step to a lower zone (or clear
+	 * throttling) once temp_avg is 5C below the current zone's trip
+	 * point. Without this the zone oscillates every poll (3s) when
+	 * the temperature hovers around a trip point.
+	 */
+	if (old_zone && new_zone != old_zone &&
+	    (!new_zone || new_zone->trip_deg < old_zone->trip_deg) &&
+	    temp_avg >= old_zone->trip_deg - 5000)
+		new_zone = old_zone;
 
 	/* Update thermal zone if it changed */
 	if (new_zone != old_zone) {
