@@ -65,6 +65,17 @@ jobs:
             gcc-arm-linux-gnueabi \
             binutils-arm-linux-gnueabi
 
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-alpha-neutron06092026-${{ github.event.inputs.variant }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-alpha-neutron06092026-${{ github.event.inputs.variant }}-
+            ccache-alpha-neutron06092026-
+
       - name: Download Neutron Clang
         run: |
           wget -O clang.tar.zst \
@@ -134,6 +145,10 @@ jobs:
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache --max-size=4G
+          ccache --zero-stats
+          trap 'ccache --show-stats || true' EXIT
 
           CONFIGS="vendor/munch_defconfig"
           if [ "$VARIANT" = "oplus" ]; then
@@ -142,16 +157,27 @@ jobs:
           # SELinux enforcing spoof is compiled in by default on every
           # build; AnyKernel3 can turn it off at flash time.
           CONFIGS="$CONFIGS vendor/selinux_spoof.config"
-          make O=out $CONFIGS
+          make O=out HOSTCC="ccache gcc" $CONFIGS
 
           make -j$(nproc) \
             O=out \
-            CC=clang \
+            CC="ccache clang" \
+            HOSTCC="ccache gcc" \
             LLVM=1 \
             LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+
+
+      # Save explicitly with always() so a failed build still keeps the
+      # objects it compiled; the combined actions/cache post step would not.
+      - name: Save ccache
+        if: always() && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-alpha-neutron06092026-${{ github.event.inputs.variant }}-${{ github.run_id }}
 
       - name: Verify Debug Artifacts
         working-directory: kernel
