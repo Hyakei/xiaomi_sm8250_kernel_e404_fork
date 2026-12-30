@@ -180,7 +180,9 @@ struct restart_log {
  */
 struct subsys_device {
 	struct subsys_desc *desc;
-	struct work_struct work;
+	struct delayed_work work;
+	unsigned long last_crash_jiffies;
+	unsigned int rapid_crash_count;
 	struct wakeup_source *ssr_wlock;
 	char wlname[64];
 	struct work_struct device_restart_work;
@@ -1088,7 +1090,7 @@ EXPORT_SYMBOL(subsystem_put);
 
 static void subsystem_restart_wq_func(struct work_struct *work)
 {
-	struct subsys_device *dev = container_of(work,
+	struct subsys_device *dev = container_of(to_delayed_work(work),
 						struct subsys_device, work);
 	struct subsys_device **list;
 	struct subsys_desc *desc = dev->desc;
@@ -1190,6 +1192,7 @@ static void __subsystem_restart_dev(struct subsys_device *dev)
 	const char *name = dev->desc->name;
 	struct subsys_tracking *track;
 	unsigned long flags;
+	unsigned long delay = 0;
 
 	pr_debug("Restarting %s [level=%s]!\n", desc->name,
 			restart_levels[dev->restart_level]);
@@ -1205,7 +1208,45 @@ static void __subsystem_restart_dev(struct subsys_device *dev)
 		if (track->p_state != SUBSYS_RESTARTING) {
 			track->p_state = SUBSYS_CRASHED;
 			__pm_stay_awake(dev->ssr_wlock);
-			queue_work(ssr_wq, &dev->work);
+			/*
+			 * Back off repeated slpi crashes. The sensor
+			 * firmware can assert in a tight loop (observed:
+			 * SNS_SEE sensor I2C transfer timeout every ~11s,
+			 * 136 crashes in 25 minutes on munch/HyperOS),
+			 * and restarting it immediately just hammers the
+			 * subsystem, the log and the battery without the
+			 * sensors ever coming back. This does not fix the
+			 * firmware assert itself; it only spaces the
+			 * restarts out (5s doubling to a 60s cap) once
+			 * slpi has crashed repeatedly within 5 minutes.
+			 * The counter resets after 5 crash-free minutes.
+			 * Other subsystems keep the immediate restart.
+			 */
+			if (!strcmp(name, "slpi")) {
+				unsigned long now = jiffies;
+
+				if (dev->last_crash_jiffies &&
+				    time_before(now, dev->last_crash_jiffies +
+						5 * 60 * HZ))
+					dev->rapid_crash_count++;
+				else
+					dev->rapid_crash_count = 0;
+				dev->last_crash_jiffies = now;
+				if (dev->rapid_crash_count >= 3) {
+					unsigned int shift =
+						dev->rapid_crash_count - 3;
+
+					if (shift > 4)
+						shift = 4;
+					delay = (5UL << shift) * HZ;
+					if (delay > 60 * HZ)
+						delay = 60 * HZ;
+					pr_warn("%s crashed %u times in 5 min, delaying restart by %lus\n",
+						name, dev->rapid_crash_count + 1,
+						delay / HZ);
+				}
+			}
+			queue_delayed_work(ssr_wq, &dev->work, delay);
 		} else {
 			panic("Subsystem %s crashed during SSR!", name);
 		}
@@ -1848,7 +1889,7 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 		return ERR_PTR(-ENOMEM);
 	}
 
-	INIT_WORK(&subsys->work, subsystem_restart_wq_func);
+	INIT_DELAYED_WORK(&subsys->work, subsystem_restart_wq_func);
 	INIT_WORK(&subsys->device_restart_work, device_restart_work_hdlr);
 	spin_lock_init(&subsys->track.s_lock);
 	init_subsys_timer(desc);
